@@ -8,6 +8,7 @@ import { globalLedger } from "../../../../packages/core_unv/src/ledger/Universal
 import { globalBlobManager } from "../../../../packages/core_unv/src/io/BlobManager";
 import { ulid } from "ulidx";
 import { useOrgStore } from "../../../mdl_organization/src/client/store";
+import { globalRegistry } from "../../../../packages/core_unv/src/cqrs/UniversalRegistry";
 
 function getActiveActor(): { userId: string; role: string } {
   try {
@@ -293,6 +294,38 @@ export const receivingCommandHandlers: CommandHandler[] = [
         vendorSource,
       } = cmd.payload;
 
+      // UPDATE form versi lama tidak selalu mengirim documentType/vendorSource.
+      // Ambil tipe dokumen dari projection lokal agar PIUTANG tidak berubah
+      // menjadi HUTANG EXTERNAL hanya karena metadata tidak ikut terkirim.
+      const receivingState = globalRegistry.getState("RECEIVING_DOCUMENT");
+      const existingDocument = receivingState?.documents?.find(
+        (doc: any) => doc.id === documentId,
+      );
+
+      const resolvedDocumentType = String(
+        documentType || existingDocument?.documentType || "",
+      )
+        .trim()
+        .toUpperCase();
+      const resolvedVendorId = vendorId || existingDocument?.vendorId || null;
+      const resolvedRegionId =
+        cmd.payload.regionId ||
+        existingDocument?.regionId ||
+        localStorage.getItem("__unv_regionId") ||
+        null;
+
+      // PIUTANG selalu transaksi internal. Untuk HUTANG, identifikasi vendor
+      // internal melalui supplierId yang sama dengan region induk.
+      const inferredVendorSource =
+        resolvedDocumentType === "PIUTANG" ||
+        Boolean(resolvedVendorId && resolvedRegionId && resolvedVendorId === resolvedRegionId)
+          ? "INTERNAL"
+          : "EXTERNAL";
+      const resolvedVendorSource =
+        resolvedDocumentType === "PIUTANG"
+          ? "INTERNAL"
+          : String(vendorSource || inferredVendorSource).trim().toUpperCase();
+
       const nextVer = (await globalLedger.getAggregateVersion(documentId)) + 1;
       const activeActor = getActiveActor();
 
@@ -358,10 +391,10 @@ export const receivingCommandHandlers: CommandHandler[] = [
         },
         reference: {
           invoiceNumber,
-          supplierId: vendorId || null,
+          supplierId: resolvedVendorId,
           dueDate: isTempo ? dueDate : null,
-          documentType: documentType || "HUTANG",
-          vendorSource: vendorSource || "EXTERNAL",
+          documentType: resolvedDocumentType,
+          vendorSource: resolvedVendorSource,
         },
         quantity: {
           ordered: totalQty,
