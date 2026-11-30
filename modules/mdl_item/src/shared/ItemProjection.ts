@@ -147,22 +147,30 @@ export class ItemProjection implements ProjectionHandler<ItemState> {
       case "RECEIVING_CREATED":
       case "RECEIVING_UPDATED": {
         const p = payload;
-        const documentType =
-          p.reference?.documentType || p.documentType || p.type;
+        const documentType = String(
+          p.reference?.documentType || p.documentType || p.type || "",
+        )
+          .trim()
+          .toUpperCase();
         const supplierId =
           p.reference?.supplierId || p.vendorId || p.supplierId;
         const regionId = p.location?.regionId || p.regionId;
         const outletId = p.location?.outletId || p.outletId;
-        const vendorSource =
-          p.data?.vendorSource || p.reference?.vendorSource || p.vendorSource;
+        const vendorSource = String(
+          p.data?.vendorSource || p.reference?.vendorSource || p.vendorSource || "",
+        )
+          .trim()
+          .toUpperCase();
 
-        // 1. BLOKIR MUTLAK jika transaksi PIUTANG (Distribusi)
-        if (documentType === "PIUTANG") break;
+        // FAIL-CLOSED: hanya pembelian vendor eksternal yang boleh mengubah harga.
+        // PIUTANG, HUTANG INTERNAL, serta payload yang tidak lengkap harus diabaikan.
+        if (documentType !== "HUTANG" || vendorSource !== "EXTERNAL") break;
 
-        // 2. BLOKIR MUTLAK jika transaksi dari Vendor Internal / Gudang Induk
-        const isInternal =
-          vendorSource === "INTERNAL" ||
-          (supplierId && regionId && supplierId === regionId);
+        // Pertahanan tambahan: outlet tidak boleh dianggap vendor eksternal
+        // jika supplier yang dipilih sebenarnya adalah region induknya.
+        const isInternal = Boolean(
+          supplierId && regionId && supplierId === regionId,
+        );
 
         if (isInternal) break;
 
