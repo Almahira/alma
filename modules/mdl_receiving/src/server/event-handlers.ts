@@ -22,22 +22,26 @@ async function updateProductPricingFromReceiving(
   items: any[],
 ) {
   // 1. Ekstraksi fleksibel (Support Payload Event & DB Row)
-  const documentType = p.reference?.documentType || p.documentType || p.type;
+  const documentType = String(
+    p.reference?.documentType || p.documentType || p.type || "",
+  )
+    .trim()
+    .toUpperCase();
   const supplierId = p.reference?.supplierId || p.vendorId || p.supplierId;
   const regionId = p.location?.regionId || p.regionId;
   const outletId = p.location?.outletId || p.outletId;
-  const vendorSource =
-    p.data?.vendorSource || p.reference?.vendorSource || p.vendorSource;
+  const vendorSource = String(
+    p.data?.vendorSource || p.reference?.vendorSource || p.vendorSource || "",
+  )
+    .trim()
+    .toUpperCase();
 
-  // 2. PENGETATAN LOGIKA INTERNAL (Anti-Bypass)
-  // Cegah mutlak jika ini transaksi Piutang (Distribusi)
-  if (documentType === "PIUTANG") return;
+  // FAIL-CLOSED: hanya HUTANG dari vendor EXTERNAL yang boleh memperbarui HPP.
+  // PIUTANG, transaksi internal, dan metadata yang tidak lengkap ditolak.
+  if (documentType !== "HUTANG" || vendorSource !== "EXTERNAL") return;
 
-  // Cegah mutlak jika ini Vendor Internal ATAU Outlet berhutang ke Regionnya sendiri
-  const isInternal =
-    vendorSource === "INTERNAL" ||
-    (supplierId && regionId && supplierId === regionId);
-
+  // Pertahanan tambahan untuk transaksi outlet yang memakai ID region sebagai supplier.
+  const isInternal = Boolean(supplierId && regionId && supplierId === regionId);
   if (isInternal) return;
 
   // 3. KUNCI SCOPE (Mencegah Kebocoran Harga Outlet ke Region)
